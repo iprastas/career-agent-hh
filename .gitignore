@@ -15,6 +15,8 @@ hh_it_vacancies.csv
 
 # Персональные данные — не выкладываем
 *.pdf
+# ...кроме отчёта о дообучении
+!docs/Отчёт о дообучении модели.pdf
 
 # Письма и локальные БД (генерируются приложением)
 outbox/
@@ -23,6 +25,10 @@ outbox/
 *.db-shm
 *.sqlite
 
+# Локальные служебные файлы (не для публичного репозитория)
+.claude/
+docs/cleanup_audit.md
+
 # Системный мусор
 Thumbs.db
 .DS_Store
@@ -30,3 +36,20 @@ Thumbs.db
 # Бинарные модели и локальный рантайм LLM (копируются отдельно, не в git)
 models/
 vendor/
+
+# Пакеты для обучения вне проекта (копии data/ft, собираются заново)
+colab_upload/
+career_ft_train.zip
+training/*.zip
+
+# Архивы для сдачи (собираются tools/pack_for_review.py)
+dist/
+
+# Результаты обучения: веса адаптера крупные (передаются архивом), в git — только логи и графики
+training/output/*
+!training/output/train_log.csv
+!training/output/loss.png
+training/output_iter2/*
+!training/output_iter2/train_log.csv
+!training/output_iter2/loss.png
+!training/output_iter2/trainer_state.json
