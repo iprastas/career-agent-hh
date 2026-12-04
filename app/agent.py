@@ -49,10 +49,15 @@ def build_agent(profile_id=""):
     # Суб-агент отвечает и завершает ход; следующий вопрос снова маршрутизирует
     # координатор. Без этого ADK оставлял диалог у последнего суб-агента: вопрос про
     # зарплату после подбора вакансий попадал в search_agent (без salary-инструментов)
-    leaf = dict(disallow_transfer_to_parent=True, disallow_transfer_to_peers=True,
-                # сначала инструмент, потом ответ: цифры только из выдачи инструментов
-                before_model_callback=require_tool_first,
-                after_model_callback=ensure_tool_called)
+    leaf = dict(disallow_transfer_to_parent=True, disallow_transfer_to_peers=True)
+    # Детерминированные подпорки (роутер правилами, обязательный инструмент, подстановка
+    # инструмента) — только для облачной модели. Локальная Qwen дообучена делать это
+    # сама (docs/finetune.md): в local-режиме решения принимает только модель.
+    guarded = config.guards_enabled()
+    if guarded:
+        # сначала инструмент, потом ответ: цифры только из выдачи инструментов
+        leaf.update(before_model_callback=require_tool_first,
+                    after_model_callback=ensure_tool_called)
     search_agent = LlmAgent(
         name="search_agent", model=model, **leaf,
         instruction=sub_instruction("search_agent"),
@@ -78,6 +83,6 @@ def build_agent(profile_id=""):
         description="Карьерный агент: координатор — вакансии hh.ru, навыки и разрыв, "
                     "зарплаты, письма, отклики",
         sub_agents=[search_agent, analytics_agent, writer_agent],
-        # однозначные запросы маршрутизируются правилами, остальные — моделью
-        before_model_callback=route_callback,
+        # облако: однозначные запросы маршрутизируются правилами, остальные — моделью
+        before_model_callback=route_callback if guarded else None,
     )

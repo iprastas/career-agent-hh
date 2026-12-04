@@ -1,0 +1,14 @@
+# torch ставится отдельно, сборка с CUDA (см. run_train.bat / run_train.sh)
+transformers>=4.57
+peft>=0.17
+accelerate>=1.10
+bitsandbytes>=0.45
+datasets
+huggingface_hub
+sentencepiece
+protobuf
+safetensors
+numpy
+matplotlib
+# для скрипта конвертации llama.cpp (convert_lora_to_gguf.py)
+mistral-common

@@ -84,7 +84,10 @@ async def stream_turn(runner, user_id, session_id, text):
                 # иначе: это финальная копия уже полученных дельт — не дублируем
 
     answer_text = "".join(buf).strip()
-    if answer_text:
+    if answer_text and not config.guards_enabled():
+        # локальная дообученная модель: пост-фильтр (слой 3) не подменяет ответ
+        yield {"type": "answer", "text": answer_text}
+    elif answer_text:
         from .system_prompt import all_instructions
         # пост-фильтр знает все инструкции дерева агентов (координатор + суб-агенты)
         safe = guardrails.post_filter(answer_text, all_instructions(), "\n".join(tool_texts))

@@ -8,7 +8,11 @@
 llama-server.exe берётся из vendor/llama-cpp: CUDA-сборка при наличии GPU,
 иначе CPU-сборка (ноутбук без видеокарты). Переопределение: LLAMA_BINARY=<путь>.
 
+LoRA-адаптер дообучения (models/career-lora.gguf, docs/finetune.md) подключается
+автоматически, если файл есть.
+
 CLI: python -m app.llm_local --status | --start | --stop | --set cloud|local
+     | --lora-scale 0|1
 """
 import json
 import os
@@ -89,6 +93,11 @@ def ensure_running(timeout=180):
             "-np", "4", "--kv-unified",  # слот на агента: префикс промпта переиспользуется
             "--reasoning", "off",   # иначе Qwen3.5 «думает» и всё уходит в reasoning_content
             "--no-warmup"]
+    lora = config.local_lora()
+    if lora:
+        # адаптер дообучения поверх базовой Qwen; вес переключается без перезапуска
+        # (set_lora_scale: 0 — исходная модель, 1 — дообученная) — для сравнения до/после
+        args += ["--lora", lora]
     if "cuda" in exe.lower() or os.environ.get("LLAMA_NGL"):
         # выгрузка слоёв на GPU; CPU-сборка флаг не получает (живёт на CPU)
         args += ["-ngl", os.environ.get("LLAMA_NGL", "99")]
@@ -135,11 +144,37 @@ def stop():
         pass
 
 
+def lora_adapters():
+    """Адаптеры, загруженные в llama-server: [{id, path, scale}] или [] (нет/не запущен)."""
+    url = "http://%s:%d/lora-adapters" % (config.LOCAL_HOST, config.LOCAL_PORT)
+    try:
+        with urllib.request.urlopen(url, timeout=3) as r:
+            return json.loads(r.read().decode()) or []
+    except Exception:
+        return []
+
+
+def set_lora_scale(scale):
+    """Вес всех адаптеров (0 — исходная Qwen, 1 — дообученная). True, если применено."""
+    adapters = lora_adapters()
+    if not adapters:
+        return False
+    body = json.dumps([{"id": a["id"], "scale": float(scale)} for a in adapters]).encode()
+    url = "http://%s:%d/lora-adapters" % (config.LOCAL_HOST, config.LOCAL_PORT)
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5):
+            return True
+    except Exception:
+        return False
+
+
 def status():
     """Состояние для UI/диагностики."""
     return {"mode": config.llm_mode(), "running": is_running(),
             "url": config.LOCAL_API_BASE, "binary": binary_path(),
-            "model": config.LOCAL_GGUF, "managed": _PROC is not None}
+            "model": config.LOCAL_GGUF, "lora": lora_adapters() or config.local_lora(),
+            "guards": config.guards_enabled(), "managed": _PROC is not None}
 
 
 def main():
@@ -153,6 +188,8 @@ def main():
         ok, msg = ensure_running()
         print(("OK: " if ok else "ОШИБКА: ") + msg)
         sys.exit(0 if ok else 1)
+    elif cmd == "--lora-scale" and len(args) > 1:
+        print("OK" if set_lora_scale(float(args[1])) else "адаптер не загружен")
     elif cmd == "--stop":
         stop()
         print("остановлено")

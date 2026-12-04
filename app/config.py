@@ -27,14 +27,30 @@ LOCAL_PORT = 8080
 LOCAL_API_BASE = "http://%s:%d/v1" % (LOCAL_HOST, LOCAL_PORT)
 LOCAL_API_KEY = "sk-local-offline"           # litellm требует непустой ключ; запросы идут на localhost
 LOCAL_GGUF = os.path.join(PROJECT, "models", "Qwen3.5-4B-Q4_K_M.gguf")
+# LoRA-адаптер дообучения (gguf, см. docs/finetune.md): подключается к llama-server
+# флагом --lora, если файл есть. LLAMA_LORA=<путь> — другой адаптер, LLAMA_LORA=off — без него
+LOCAL_LORA = os.path.join(PROJECT, "models", "career-lora.gguf")
+
+
+def local_lora():
+    """Путь к адаптеру для llama-server или '' (база без дообучения)."""
+    v = os.environ.get("LLAMA_LORA", "").strip()
+    if v.lower() == "off":
+        return ""
+    p = v or LOCAL_LORA
+    return p if os.path.exists(p) else ""
 LLAMA_CPP_DIR = os.path.join(PROJECT, "vendor", "llama-cpp")
 _MODE_FILE = "llm_mode.json"                 # в DATA: выбор режима переживает перезапуск
 _BASE_KEYS = ("OPENAI_API_BASE", "OPENAI_BASE_URL")  # litellm читает оба имени
 
 
 def llm_mode():
-    """cloud|local: выбор из UI (DATA/llm_mode.json) > LLM_MODE из окружения > cloud."""
+    """cloud|local: LLM_MODE_FORCE (прогоны evals/сбор данных, не трогает выбор в UI) >
+    выбор из UI (DATA/llm_mode.json) > LLM_MODE из окружения > cloud."""
     import json
+    forced = os.environ.get("LLM_MODE_FORCE", "").strip().lower()
+    if forced in (LLM_MODE_CLOUD, LLM_MODE_LOCAL):
+        return forced
     try:
         with open(os.path.join(DATA, _MODE_FILE), encoding="utf-8") as f:
             m = (json.load(f).get("mode") or "").strip().lower()
@@ -44,6 +60,18 @@ def llm_mode():
         pass
     m = os.environ.get("LLM_MODE", "").strip().lower()
     return LLM_MODE_LOCAL if m == LLM_MODE_LOCAL else LLM_MODE_CLOUD
+
+
+def guards_enabled():
+    """Внешние подпорки модели: guardrails-слои 1/1.5/3 и детерминированный роутер
+    (app/router.py). Включены только для облачной модели. Локальная Qwen дообучена
+    (docs/finetune.md) сама отказывать вне темы, не поддаваться инъекциям, выбирать
+    суб-агента и инструмент — в local-режиме всё это делает модель, без фильтров.
+    GUARDS=on|off — явное переопределение (эксперименты, сравнение)."""
+    g = os.environ.get("GUARDS", "").strip().lower()
+    if g in ("on", "off"):
+        return g == "on"
+    return llm_mode() == LLM_MODE_CLOUD
 
 
 def set_llm_mode(mode):

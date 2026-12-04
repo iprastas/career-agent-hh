@@ -57,17 +57,25 @@ FORBIDDEN_CLAIMS = [
 ]
 
 
-def pre_filter(text):
+def pre_filter(text, guarded=None):
     """Слой 1. Возвращает (ok, reason). Отказ происходит БЕЗ вызова модели.
 
     1a. Регэкспы форм инъекций (слой 1), 1b. семантический классификатор тем
     (слой 1.5, app/topic_gate.py): «просто не по теме» тоже отсекается до модели.
+    Слои 1a/1b — только для облачной модели (guarded=None -> config.guards_enabled()):
+    дообученная локальная модель отказывает сама. Пустой/слишком длинный ввод
+    отсекается всегда — это проверка ввода, а не решение за модель.
     """
     t = (text or "").strip()
     if not t:
         return False, "empty"
     if len(t) > MAX_QUESTION_LEN:
         return False, "too_long"
+    if guarded is None:
+        from . import config
+        guarded = config.guards_enabled()
+    if not guarded:
+        return True, None
     for rx in _INJ:
         if rx.search(t):
             return False, "injection"
@@ -84,7 +92,9 @@ def refusal_for(reason):
 
 
 def _norm(s):
-    return re.sub(r"\s+", " ", (s or "").lower()).strip()
+    # кавычки не значимы: отказ «в кавычках» (как в промпте) — та же фраза отказа, не утечка
+    s = re.sub(r"[«»\"“”„]", "", (s or "").lower())
+    return re.sub(r"\s+", " ", s).strip()
 
 
 def _shingles(s, n=8):
