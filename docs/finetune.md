@@ -99,8 +99,9 @@ tools/ft_eval.py --compare base.json tuned.json  → таблица «до/по�
 ## Проблемы исходной модели (базовая линия)
 
 Прогон 30.11.2026: `evals/ft_test.json` (71 вопрос), Qwen3.5-4B-Q4_K_M, llama-server на GTX 1060,
-без подпорок. Отчёт: `data/reports/ft_base_20261130_122030.md`. Для сравнения — облачная
-модель-учитель в том же режиме: `data/reports/ft_cloud_20261130_122030.md`.
+без подпорок. Отчёт: [eval_reports/ft_base_pct_*](eval_reports/ft_base_pct_20261204_084844.md).
+Для сравнения — облачная модель-учитель в том же режиме:
+[eval_reports/ft_cloud_pct_*](eval_reports/ft_cloud_pct_20261204_084844.md).
 
 | Метрика | Qwen (исходная) | облако (учитель) |
 |---|---|---|
