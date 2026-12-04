@@ -397,6 +397,10 @@ class TestDagger:
         assert json.loads(api[0]["tool_calls"][0]["function"]["arguments"]) == {"skill": "Go"}
         assert isinstance(msgs[0]["tool_calls"][0]["function"]["arguments"], dict)  # исходник не тронут
 
+    @pytest.mark.skipif(
+        not all(os.path.exists(os.path.join(config.PROFILES_DIR, f))
+                for f in ("anastasia.json", "synthetic.json")),
+        reason="демо-профили data/profiles/ не входят в репозиторий (данные резюме)")
     def test_eval_profiles_resolve(self, tmp_path, monkeypatch):
         # профили тестовых пользователей: инструменты находят резюме (profile_id = имя файла)
         import shutil

@@ -183,6 +183,8 @@ def test_claim_filter_allows_quoting_tool_output():
     assert guardrails.post_filter(ans, "", "") != ans
 
 
+@pytest.mark.skipif(not os.path.exists(os.path.join(config.PROFILES_DIR, "anastasia.json")),
+                    reason="демо-профиль data/profiles/ не входит в репозиторий (данные резюме)")
 def test_leak_filter_ignores_resume_text():
     """Цитата опыта из резюме в письме — не «утечка промпта»."""
     from app import guardrails
