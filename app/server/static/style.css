@@ -82,6 +82,17 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
   border-radius: var(--radius-s); padding: 11px 13px; font: inherit;
 }
 #auth-form input:focus { outline: none; border-color: var(--accent); }
+.pass-wrap { position: relative; display: flex; }
+.pass-wrap input { flex: 1; padding-right: 42px !important; }
+.pass-toggle {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  background: none; border: none; color: var(--text-3); cursor: pointer;
+  padding: 6px; border-radius: var(--radius-s); display: flex; line-height: 0;
+}
+.pass-toggle:hover, .pass-toggle:focus-visible { color: var(--text); outline: none; }
+.pass-toggle .eye-closed { display: none; }
+.pass-toggle.on .eye-open { display: none; }
+.pass-toggle.on .eye-closed { display: block; }
 .error-line { color: var(--red); font-size: 13px; min-height: 18px; }
 
 /* ---------- шапка ---------- */

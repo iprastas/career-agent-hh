@@ -309,7 +309,18 @@ function authMode(kind) {
   $("#auth-submit").textContent = kind === "login" ? "Войти" : "Зарегистрироваться";
   $("#auth-error").textContent = "";
 }
+// показать/скрыть пароль на экране входа
+function togglePass(force) {
+  const inp = $("#auth-pass"), btn = $("#auth-pass-toggle");
+  const show = force !== undefined ? force : inp.type === "password";
+  inp.type = show ? "text" : "password";
+  btn.classList.toggle("on", show);
+  btn.setAttribute("aria-pressed", String(show));
+  const label = show ? "Скрыть пароль" : "Показать пароль";
+  btn.title = label; btn.setAttribute("aria-label", label);
+}
 function showAuth() {
+  togglePass(false);   // после выхода пароль снова скрыт
   $("#auth").classList.remove("hidden");
   $("#app").classList.add("hidden");
 }

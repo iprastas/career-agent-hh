@@ -3,10 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Карьерный агент hh.ru</title>
+<title>Карьерный агент</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=20261204">
 </head>
 <body>
 
@@ -15,14 +15,21 @@
   <div class="auth-card">
     <div class="logo-lg">◎</div>
     <h1>Карьерный агент</h1>
-    <p class="muted">Вакансии hh.ru · навыки · зарплаты · письма · отклики</p>
+    <p class="muted">Вакансии · навыки · зарплаты · письма · отклики</p>
     <div class="auth-tabs">
       <button id="tab-login" class="chip active" onclick="authMode('login')">Вход</button>
       <button id="tab-reg" class="chip" onclick="authMode('register')">Регистрация</button>
     </div>
     <form id="auth-form" onsubmit="return doAuth(event)">
       <input id="auth-email" type="email" placeholder="email" required autocomplete="username">
-      <input id="auth-pass" type="password" placeholder="пароль (мин. 8 символов)" required minlength="8" autocomplete="current-password">
+      <div class="pass-wrap">
+        <input id="auth-pass" type="password" placeholder="пароль (мин. 8 символов)" required minlength="8" autocomplete="current-password">
+        <button type="button" id="auth-pass-toggle" class="pass-toggle" onclick="togglePass()"
+                title="Показать пароль" aria-label="Показать пароль" aria-pressed="false">
+          <svg class="eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+          <svg class="eye-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+        </button>
+      </div>
       <div id="auth-error" class="error-line"></div>
       <button type="submit" class="btn-primary" id="auth-submit">Войти</button>
     </form>
@@ -33,7 +40,7 @@
 <!-- ===================== ПРИЛОЖЕНИЕ ===================== -->
 <div id="app" class="app hidden">
   <header class="topbar">
-    <div class="brand"><span class="logo">◎</span> Карьерный агент <span class="muted tiny">hh.ru</span></div>
+    <div class="brand"><span class="logo">◎</span> Карьерный агент</div>
     <label class="llm-toggle" title="Локальная модель (Qwen) работает без интернета; облачная — по ключу API">
       <input type="checkbox" id="llm-local" onchange="toggleLlm(this)">
       <span class="llm-switch-label">Локальная модель</span>
@@ -319,6 +326,6 @@
   </div>
 </div>
 
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v=20261204"></script>
 </body>
 </html>
