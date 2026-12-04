@@ -21,7 +21,6 @@ os.makedirs(CLEAN, exist_ok=True)
 
 CB_RATE_DATE = "28.10.2026"  # дата курсов ЦБ для конвертации валют
 OUT = os.path.join(CLEAN, "vacancies_unified.csv")
-RATES_NOTE = ""
 
 FIELDS = ["source_layer", "vacancy_id", "name", "employer", "city",
           "salary_from", "salary_to", "currency",

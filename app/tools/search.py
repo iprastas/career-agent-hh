@@ -127,12 +127,6 @@ def _con_ro():
     return con
 
 
-def _fts_query(text):
-    """Безопасный FTS-запрос: каждое слово в кавычках (спецсимволы FTS экранируются)."""
-    tokens = re.findall(r"[\w#+.\-]+", (text or "").lower())
-    return " ".join('"' + t.replace('"', '""') + '"' for t in tokens[:8])
-
-
 def _net(v, gross):
     if v is None:
         return None

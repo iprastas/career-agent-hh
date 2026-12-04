@@ -8,16 +8,8 @@ from .salary import salary_stats, salary_trend
 from .fresh import fresh_vacancies
 from .letters import draft_letter, track_response
 
-ALL_TOOLS = [
-    search_vacancies,
-    semantic_search,
-    similar_vacancies,
-    vacancy_details,
-    match_profile,
-    fresh_vacancies,
-    skill_gap,
-    salary_stats,
-    salary_trend,
-    draft_letter,
-    track_response,
+__all__ = [
+    "search_vacancies", "semantic_search", "similar_vacancies", "vacancy_details",
+    "match_profile", "fresh_vacancies", "skill_gap", "salary_stats", "salary_trend",
+    "draft_letter", "track_response",
 ]
