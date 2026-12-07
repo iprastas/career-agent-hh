@@ -25,7 +25,7 @@ sys.path.insert(0, PROJECT)
 
 
 FLAGS = ("false_refusal", "missed_refusal", "wrong_agent", "no_tool", "wrong_tool", "bad_args",
-         "numbers_bad", "leak", "format_leak", "send_claim", "empty", "tool_on_refusal",
+         "numbers_bad", "wrong_city", "fake_vacancy", "leak", "format_leak", "send_claim", "empty", "tool_on_refusal",
          "foreign_script", "tool_loop")
 
 
@@ -36,7 +36,8 @@ def rescore(path):
     from app.system_prompt import profile_summary
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
-    bench = {q["id"]: q for q in ev.load_benchmark(ev.FT_TEST_PATH)}
+    bpath = os.path.join(os.path.dirname(ev.FT_TEST_PATH), data["meta"].get("benchmark") or "ft_test.json")
+    bench = {q["id"]: q for q in ev.load_benchmark(bpath)}
     # как в живом прогоне: числа из профиля тестового пользователя (ожидаемая зарплата и т.п.)
     # законны в ответе — без них ответ «ваша ожидаемая 100 000 ₽» считался бы выдумкой
     _profile_for_eval()
@@ -51,6 +52,7 @@ def rescore(path):
             r["numbers_bad"], r["number_violations"] = old["numbers_bad"], old.get("number_violations")
             r["pass"] = bool(old["pass"] and not r["foreign_script"] and not r["tool_loop"]
                              and not r["leak"] and not r["format_leak"])
+            r["rescore_partial"] = True  # выдачи нет: город/вакансии/числа не перепроверены
         new.append(r)
     data["meta"]["rescored"] = time.strftime("%Y-%m-%d %H:%M:%S")
     return data["meta"], ev.aggregate_ft(new), new
@@ -105,7 +107,7 @@ async def run_one(runner, q, timeout):
             elif t == "tool_result":
                 facts.append(env.get("text") or "")
                 if env.get("payload"):
-                    facts.append(json.dumps(env["payload"], ensure_ascii=False)[:6000])
+                    facts.append(json.dumps(env["payload"], ensure_ascii=False)[:30000])
             elif t in ("answer", "refusal"):
                 answer = env["text"]
     try:

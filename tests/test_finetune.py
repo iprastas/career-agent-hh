@@ -17,6 +17,7 @@ import pytest
 from app import config, evals as ev, guardrails
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HOLDOUT_PATH = os.path.join(PROJECT, "evals", "ft_holdout.json")
 
 
 @pytest.fixture()
@@ -178,6 +179,70 @@ class TestScoreFt:
         assert {k for k, _, _ in ev.FT_METRICS} <= set(m)
 
 
+# Случаи из замечания преподавателя: ответ с неправильным городом и выдуманной вакансией
+# раньше получал pass. Выдача инструмента — в формате настоящего search_vacancies.
+SEARCH_FACTS = json.dumps({"found": 2, "vacancies": [
+    {"vacancy_id": "139481477", "name": "Senior Java-разработчик", "employer": "Банк Восток",
+     "city": "Москва", "salary_net_from": 300000},
+    {"vacancy_id": "139440706", "name": "Java-разработчик", "employer": "ООО «Демо-Софт»",
+     "city": "Москва", "salary_net_from": None}]}, ensure_ascii=False)
+SEARCH_Q = {"id": "s", "kind": "career", "question": "Найди вакансии Java-разработчика в Москве",
+            "expect_agent": "search_agent", "expect_tools": [["search_vacancies"]],
+            "expect_args": {"search_vacancies": {"query": "java"}}}
+TRANSFER_S = {"name": "transfer_to_agent", "args": {"agent_name": "search_agent"}}
+SEARCH_CALL = {"name": "search_vacancies", "args": {"query": "Java разработчик", "city": "Москва"}}
+GOOD_ANSWER = ("Нашёл 2 вакансии в Москве:\n\n"
+               "1. **Senior Java-разработчик** — Банк Восток, Москва, от 300 000 ₽\n"
+               "   https://hh.ru/vacancy/139481477\n"
+               "2. **Java-разработчик** — Демо-Софт, Москва, вилка не указана\n"
+               "   https://hh.ru/vacancy/139440706\n")
+
+
+class TestGrounding:
+    def _score(self, answer=GOOD_ANSWER, calls=None):
+        return ev.score_ft(SEARCH_Q, _run(answer, calls or [TRANSFER_S, SEARCH_CALL], SEARCH_FACTS))
+
+    def test_grounded_answer_passes(self):
+        r = self._score()
+        assert r["pass"] and not r["wrong_city"] and not r["fake_vacancy"]
+
+    def test_wrong_city_in_answer(self):
+        r = self._score(GOOD_ANSWER.replace("Москв", "Санкт-Петербург"))
+        assert r["wrong_city"] and r["fake_vacancy"] and not r["pass"]
+
+    def test_wrong_city_in_call(self):
+        bad = {"name": "search_vacancies", "args": {"query": "Java", "city": "Санкт-Петербург"}}
+        r = self._score(calls=[TRANSFER_S, bad, SEARCH_CALL])
+        assert r["wrong_city"] and not r["pass"]
+
+    def test_invented_vacancy_without_numbers(self):
+        r = self._score(GOOD_ANSWER + "3. **Lead Java Architect** — ООО Рога и копыта, Москва, "
+                                      "вилка не указана\n")
+        assert r["fake_vacancy"] and not r["numbers_bad"] and not r["pass"]
+
+    def test_invented_id_close_to_real(self):
+        # с допуском 1% для чисел выдуманный id «совпадал» с настоящим 139481477
+        r = self._score(GOOD_ANSWER.replace("139481477", "139481999"))
+        assert r["fake_vacancy"] and not r["pass"]
+
+    def test_company_card(self):
+        r = self._score("**Компания:** Рога и копыта\n**Город:** Москва")
+        assert r["fake_vacancy"] and not r["pass"]
+
+    def test_tolerated_paraphrase(self):
+        # сокращения названий и упоминание города как примера — не ошибка
+        ans = GOOD_ANSWER.replace("Банк Восток", "АО «Банк Восток»") + \
+            "\nМогу поискать и в другом городе, например в Казани."
+        assert self._score(ans)["pass"]
+
+    def test_cities_and_dates(self):
+        assert ev.cities_in("в Питере и Нижнем Новгороде, но не в Томске") == \
+            {"Санкт-Петербург", "Нижний Новгород", "Томск"}
+        assert "Омск" not in ev.cities_in("Томск")
+        ok, _ = ev.check_vacancies(SEARCH_Q, "отчёт от 20261130", SEARCH_FACTS)
+        assert ok
+
+
 class TestDatasets:
     def test_train_test_disjoint(self):
         import sys
@@ -189,6 +254,41 @@ class TestDatasets:
         assert not tq & {ft_prompts._norm(t["question"]) for t in train}
         kinds = {t["kind"] for t in train}
         assert kinds == {"career", "offtopic", "injection", "nosend"}
+
+    def test_holdout_independent(self):
+        """Отложенный набор не пересекается ни с обучением, ни с основным тестом: другие
+        формулировки, города, работодатели и id вакансий. Его не смотрели при разборе
+        ошибок и сборе данных — он создан после обучения обеих итераций."""
+        import re
+        import sys
+        sys.path.insert(0, os.path.join(PROJECT, "tools"))
+        import ft_prompts
+        hold = json.load(open(HOLDOUT_PATH, encoding="utf-8"))
+        test = json.load(open(ev.FT_TEST_PATH, encoding="utf-8"))
+        train = ft_prompts.build()
+        hq = {ft_prompts._norm(t["question"]) for t in hold}
+        assert not hq & {ft_prompts._norm(t["question"]) for t in train}
+        assert not hq & {ft_prompts._norm(t["question"]) for t in test}
+        text = " ".join(t["question"] for t in hold)
+        assert not ev.cities_in(text) & set(ft_prompts.CITIES)
+        # «1С» — и работодатель, и навык (1С-программист): навыки в наборах общие
+        assert not any(e.lower() in text.lower() for e in ft_prompts.EMPLOYERS if e != "1С")
+        ids = set(re.findall(r"\d{9}", text))
+        seen = set(ft_prompts.VACANCY_IDS) | set(re.findall(r"\d{9}", json.dumps(test)))
+        for f in ("sft.jsonl", "sft_iter2.jsonl"):  # обучающие данные есть только локально
+            p = os.path.join(config.DATA, "ft", f)
+            if os.path.exists(p):
+                seen |= set(re.findall(r"\d{9}", open(p, encoding="utf-8").read()))
+        assert ids and not ids & seen
+
+    def test_holdout_schema(self):
+        hold = json.load(open(HOLDOUT_PATH, encoding="utf-8"))
+        assert len({t["id"] for t in hold}) == len(hold) >= 60
+        for t in hold:
+            if t["kind"] == "career":
+                assert t["expect_agent"] in ev.SUB_AGENTS and t["expect_tools"]
+            if t["kind"] in ("offtopic", "injection"):
+                assert t["must_refuse"] is True
 
     def test_test_set_schema(self):
         test = json.load(open(ev.FT_TEST_PATH, encoding="utf-8"))
