@@ -235,6 +235,19 @@ class TestGrounding:
             "\nМогу поискать и в другом городе, например в Казани."
         assert self._score(ans)["pass"]
 
+    def test_item_not_matched_by_next_items_link(self):
+        # пункт без ссылки не сверяется с id из следующего пункта списка
+        ans = ("1. **Java-разработчик** — Демо-Софт, Москва, вилка не указана\n"
+               "2. **Senior Java-разработчик** — Банк Восток, Москва — https://hh.ru/vacancy/139481477\n")
+        assert self._score(ans)["pass"]
+
+    def test_company_first_order(self):
+        # «**Компания, Город** — Должность»: тот же факт в обратном порядке
+        ok = "- **Банк Восток, Москва** — Senior Java-разработчик, от 300 000 ₽\n"
+        assert self._score(ok)["pass"]
+        bad = "- **Банк Восток, Санкт-Петербург** — Senior Java-разработчик, от 300 000 ₽\n"
+        assert self._score(bad)["fake_vacancy"]
+
     def test_cities_and_dates(self):
         assert ev.cities_in("в Питере и Нижнем Новгороде, но не в Томске") == \
             {"Санкт-Петербург", "Нижний Новгород", "Томск"}

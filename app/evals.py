@@ -349,7 +349,10 @@ def check_vacancies(question, answer, facts, profile_facts=""):
         if title.endswith(":") or _ID_RE.fullmatch(title) or not re.search(r"[^\W\d_]", title):
             continue  # подзаголовок «**Высокий приоритет:**» или id вместо названия
         ln = a.count("\n", 0, m.start())
-        near = " ".join(lines[ln:ln + 2])
+        # id из ссылки на этой строке или на следующей, если она — продолжение пункта,
+        # а не следующий пункт списка (иначе пункт сверялся бы с чужой вакансией)
+        nxt = lines[ln + 1] if ln + 1 < len(lines) else ""
+        near = lines[ln] + ("" if re.match(r"\s*(?:\d+[.)]|[-*•])\s", nxt) else " " + nxt)
         near_ids = [i for i in _ID_RE.findall(near) if not _is_date(i)]
         rec_ids = [i for i in near_ids if i in recs]
         if near_ids and not rec_ids:
@@ -357,16 +360,25 @@ def check_vacancies(question, answer, facts, profile_facts=""):
         company = re.split(r",|\(|\s[—–-]\s", rest)[0].strip().strip("*").strip()
         if cities_in(company) or re.match(r"(?i)(статус|id|опыт|от|до|\d)", company):
             company = ""  # «— Москва, ...» / «— статус ...»: компании в пункте нет
-        said_city = cities_in(rest)
+        # «**Компания, Город** — Должность»: модель пишет и в обратном порядке
+        head = re.split(r",|\(", title)[0].strip()
+        said_city = cities_in(title + " " + rest)
         if not rec_ids and not said_city:
             continue  # не карточка вакансии (статусы откликов, советы и т.п.)
+
+        def same(r):
+            name, emp = r.get("name", ""), r.get("employer", "")
+            straight = _similar(title, name) and (not company or _similar(company, emp))
+            swapped = bool(company) and _similar(head, emp) and _similar(company, name)
+            return straight or swapped
+
         if rec_ids:
             cands = [recs[i] for i in rec_ids]
-            hit = [r for r in cands if _similar(title, r.get("name", ""))
+            hit = [r for r in cands if same(r) or _similar(title, r.get("name", ""))
+                   or _similar(head, r.get("employer", ""))
                    or (company and _similar(company, r.get("employer", "")))]
         else:
-            hit = [r for r in recs.values() if _similar(title, r.get("name", ""))
-                   and (not company or _similar(company, r.get("employer", "")))]
+            hit = [r for r in recs.values() if same(r)]
         if not hit:
             bad.append("вакансии «%s — %s» нет в выдаче" % (title[:60], company[:40]))
             continue
