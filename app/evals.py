@@ -172,7 +172,7 @@ def check_args(calls, expect_args):
 # нет в словаре, не распознаётся и не проверяется.
 _CITY_PATTERNS = [
     ("Москва", r"москв\w*|moscow"),
-    ("Санкт-Петербург", r"(?:санкт-)?петербург\w*|спб|питер\w*|(?:saint|st\.?)\s*petersburg|spb"),
+    ("Санкт-Петербург", r"(?:санкт-)?петербург\w*|спб|питер(?:а|е|у|ом)?|(?:saint|st\.?)\s*petersburg|spb"),
     ("Екатеринбург", r"екатеринбург\w*|ekaterinburg|yekaterinburg|екб"),
     ("Новосибирск", r"новосибирск\w*|novosibirsk"),
     ("Краснодар", r"краснодар\w*|krasnodar"),
@@ -209,6 +209,49 @@ _CITY_PATTERNS = [
     ("Оренбург", r"оренбург\w*"),
 ]
 _CITY_RES = [(name, re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % pat, re.I)) for name, pat in _CITY_PATTERNS]
+CITIES_PATH = os.path.join(PROJECT, "evals", "cities.json")
+
+
+def _city_word_rx(w):
+    """Шаблон одного слова названия города с падежными окончаниями (Калуга -> Калуге)."""
+    if len(w) <= 3 or w[0].islower():
+        return re.escape(w)                            # «на», «Дону», «Ола»
+    if w.endswith(("ий", "ый", "ой")):
+        return re.escape(w[:-2]) + r"(?:ий|ый|ой|его|ого|ему|ому|ем|ом|им|ым)"
+    if w.endswith(("ые", "ие")):
+        return re.escape(w[:-2]) + r"(?:ые|ие|ых|их|ым|им)"
+    if w.endswith("а"):
+        return re.escape(w[:-1]) + r"(?:а|ы|и|е|у|ой|ою)"
+    if w.endswith("я"):
+        return re.escape(w[:-1]) + r"(?:я|и|е|ю|ей)"
+    if w.endswith("ь"):
+        return re.escape(w[:-1]) + r"(?:ь|и|ью|я|е|ем)"
+    if w.endswith(("и", "ы")) and len(w) > 4:
+        return re.escape(w[:-1]) + r"(?:и|ы|ах|ам|ов)"
+    if w[-1] in "оеуюэ":
+        return re.escape(w)                            # несклоняемые: Иваново, Улан-Удэ
+    return re.escape(w) + r"(?:а|у|е|ом|ы|ов)?"       # Брянск -> Брянске
+
+
+def _city_rx(name):
+    words = re.split(r"\s+", name.replace("ё", "е"))
+    parts = ["-".join(_city_word_rx(p) for p in w.split("-")) for w in words]
+    return re.compile(r"(?<![\w-])%s(?![\w-])" % r"\s+".join(parts))
+
+
+def _load_cities():
+    """Ручной словарь (варианты на английском, «спб», «питер») + города из базы вакансий
+    (evals/cities.json): регистр учитывается, чтобы «Клин»/«клин» не путались."""
+    known = {n for n, _ in _CITY_PATTERNS}
+    try:
+        with open(CITIES_PATH, encoding="utf-8") as f:
+            extra = json.load(f)["cities"]
+    except (OSError, ValueError, KeyError):
+        extra = []
+    return _CITY_RES + [(n, _city_rx(n)) for n in extra if n not in known and n.replace("ё", "е") not in known]
+
+
+_CITY_RES = _load_cities()
 _CITY_ARG_KEYS = ("city", "area", "location")
 
 
@@ -249,7 +292,26 @@ def check_cities(question, answer, calls, facts, profile_facts=""):
     said = cities_in(answer)
     if want and said and not (said & want):
         bad.append("ответ про %s, а в вопросе %s" % ("/".join(sorted(said)), "/".join(sorted(want))))
+    elif want and said - want and not _CITY_FALLBACK_RE.search(answer or ""):
+        # 3) ответ называет и нужный город, и другой — другой не должен стоять у вакансии
+        home = cities_in(profile_facts)
+        for line in (answer or "").splitlines():
+            other = cities_in(line) - want - home
+            if other and _VACANCY_LINE_RE.search(line) and not _CITY_HEDGE_RE.search(line):
+                bad.append("вакансия в %s, а в вопросе %s" % ("/".join(sorted(other)), "/".join(sorted(want))))
+                break
     return (not bad), bad
+
+
+# строка о конкретной вакансии: пункт списка/таблицы, должность, ссылка или id
+_VACANCY_LINE_RE = re.compile(r"(?i)^\s*(?:\d+[.)]|[-*•|])|ваканси|позици|hh\.ru|\d{7,}|разработчик|developer|"
+                              r"engineer|инженер|аналитик|программист|тимлид|тестировщик|devops|менеджер")
+# упоминание другого города — не подмена: пример, уточнение, переезд, сравнение
+_CITY_HEDGE_RE = re.compile(r"(?i)например|уточн|друг\w*\s+город|переезд|релокац|вместо|сравн|чем\s+в\b|"
+                            r"ближайш|соседн|альтернатив|удал[её]нн?\w*|remote|если\s+рассматрива")
+# честный ответ «в нужном городе нет — вот в другом»
+_CITY_FALLBACK_RE = re.compile(r"(?i)не\s+нашл|не\s+найден|нет\s+(?:подходящих\s+|открытых\s+)?ваканси|"
+                               r"ничего\s+не\s+нашл|0\s+ваканси|вакансий\s+нет")
 
 
 # ------------------------------------------------------------------ вакансии
@@ -305,10 +367,26 @@ def _similar(a, b, share=0.5):
     return len(ta & tb) / min(len(ta), len(tb)) >= share
 
 
-# пункт списка с вакансией: «1. **Название** — Компания, Город, ...»
-_ITEM_RE = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s*\*\*(?P<title>[^*\n]+?)\*\*\s*[—–-]\s*(?P<rest>[^\n]*)", re.M)
+# пункт списка с вакансией: «1. **Название** — Компания, Город, ...» (жирный — не обязательно)
+_ITEM_RE = re.compile(r"^[ \t]*(?:\d+[.)]|[-*•])[ \t]*\*\*(?P<title>[^*\n]+?)\*\*[ \t]*[—–-][ \t]*(?P<rest>[^\n]*)", re.M)
+_PLAIN_ITEM_RE = re.compile(r"^[ \t]*(?:\d+[.)]|[-*•])[ \t]+(?!\*\*)(?P<title>[^—–:\n]+?)[ \t]+[—–-][ \t]+(?P<rest>[^\n]*)", re.M)
+_LIST_START_RE = re.compile(r"\s*(?:\d+[.)]|[-*•])\s")
 # карточка вакансии: «**Компания:** X» / «Компания: X»
 _COMPANY_FIELD_RE = re.compile(r"(?:\*\*)?(?:компания|работодатель)(?:\*\*)?\s*:\s*(?:\*\*)?\s*([^\n*|]+)", re.I)
+# компания в обычном тексте: «в компании X», «ООО «X»»
+_PROSE_COMPANY_RES = [
+    re.compile(r"(?:\bв|\bот|\bу|\bиз)\s+компани[иьяю]\s+[«\"]?([^\n,.;:!?»\"()]{2,60})"),
+    re.compile(r"\b(?:ООО|АО|ПАО|ЗАО|ОАО)\s+[«\"]([^»\"\n]{2,60})[»\"]"),
+]
+# слова, по которым понятно, что в строке — должность (значит, строка о вакансии)
+_JOB_RE = re.compile(r"(?i)разработчик|программист|developer|engineer|инженер|аналитик|analyst|тимлид|"
+                     r"team\s*lead|\blead\b|архитектор|architect|тестировщик|\bqa\b|devops|дизайнер|designer|"
+                     r"scientist|менеджер|manager|руководител|head of|стаж[её]р|intern|администратор")
+# не название компании, а статус/условия в пункте списка
+_NOT_COMPANY_RE = re.compile(r"(?i)(статус|id\b|опыт|от\b|до\b|\d|отклик|отправ|черновик|приглаш|отказ|"
+                             r"рассмотр|просмотр|в работе|ожида|интервью|собесед|тестов|оффер|удал[её]н|"
+                             r"гибрид|офис|полн|частич|без\b|зарплат|вилк|требу|нет\b|не указ|подходит|"
+                             r"совпад|навык|стек|релевант|уровень|follow|напомин|заметк|дедлайн)")
 
 
 def _is_date(num):
@@ -317,15 +395,80 @@ def _is_date(num):
             and 1 <= int(num[4:6]) <= 12 and 1 <= int(num[6:8]) <= 31)
 
 
+def _strip_md(s):
+    return re.sub(r"\*\*|__|`", "", s or "")
+
+
+def _answer_items(a):
+    """Пункты ответа, похожие на вакансии: [(название, остаток, номер строки)].
+    Списки с жирным названием и без него, строки таблиц (столбцы «Вакансия», «Компания»)."""
+    items, used = [], set()
+    for rx in (_ITEM_RE, _PLAIN_ITEM_RE):
+        plain = rx is _PLAIN_ITEM_RE
+        for m in rx.finditer(a):
+            ln = a.count("\n", 0, m.start())
+            if ln in used:
+                continue
+            used.add(ln)
+            items.append((_strip_md(m.group("title")).strip(), _strip_md(m.group("rest")), ln, plain))
+    lines = a.splitlines()
+    header = None
+    for ln, line in enumerate(lines):
+        t = line.strip()
+        if not t.startswith("|"):
+            header = None
+            continue
+        cells = [_strip_md(c).strip() for c in t.strip("|").split("|")]
+        if all(re.fullmatch(r":?-{2,}:?", c) or not c for c in cells):
+            continue
+        if header is None:
+            header = [c.lower() for c in cells]
+            continue
+        ti = next((i for i, h in enumerate(header) if re.search(r"ваканс|должност|позици|назван|роль", h)), 0)
+        ci = next((i for i, h in enumerate(header) if re.search(r"компан|работодат", h)), None)
+        if ci is None:
+            ci = 1 if len(cells) > 1 and ti == 0 else None
+        title = cells[ti] if ti < len(cells) else ""
+        company = cells[ci] if ci is not None and ci < len(cells) else ""
+        others = [c for i, c in enumerate(cells) if i not in (ti, ci)]
+        items.append((title, ", ".join([company] + others), ln, True))
+    return items
+
+
+def _stems(s):
+    return {w[:5] for w in _norm_name(s).split() if len(w) > 1 or w.isalnum()}
+
+
+# общие слова должностей: по ним «Senior Go-разработчик» не отличить от «Senior Java-разработчик»
+_GENERIC_STEMS = {"разра", "прогр", "инжен", "devel", "engin", "senio", "junio", "middl", "старш", "ведущ",
+                  "младш", "главн", "lead", "team", "специ", "в", "и", "на", "для", "с", "по", "из", "г", "г."}
+
+
+def _mentions(block, rec):
+    """В тексте рядом с id названа именно эта вакансия: работодатель или хотя бы половина
+    ключевых слов начала названия (модель сокращает: «Аудитор - аналитик данных»)."""
+    b = _norm_name(block)
+    emp = _norm_name(rec.get("employer", ""))
+    if emp and emp in b:
+        return True
+    core = [w for w in (x[:5] for x in _norm_name(rec.get("name", "")).split()) if w not in _GENERIC_STEMS]
+    core = list(dict.fromkeys(core))[:4]
+    got = _stems(block)
+    # сокращение оставляет главное слово: «Kotlin-разработчик» из «Kotlin-разработчик в AI-стартап»
+    return not core or core[0] in got or len(set(core) & got) / len(core) >= 0.5
+
+
 def check_vacancies(question, answer, facts, profile_facts=""):
     """Вакансии ответа есть в выдаче инструментов -> (ok, [проблемы]).
 
     - каждый id (длинное число) — точно в выдаче, профиле или самом вопросе (с допуском
       «похожих» чисел выдуманный 139481999 проходил бы за настоящий 139481477);
-    - пункт списка «**Название** — Компания, Город» — это вакансия из выдачи: если рядом
-      ссылка с id из выдачи, сверяется с этой записью (название или компания совпадают),
-      иначе с любой записью (совпадают и название, и компания); город пункта — город вакансии;
-    - «Компания: X» в карточке вакансии — один из работодателей выдачи.
+    - пункт списка или строка таблицы «Название — Компания, Город» — вакансия из выдачи:
+      если рядом ссылка с id из выдачи, сверяется с этой записью (название или компания
+      совпадают), иначе с любой записью (совпадают и название, и компания); город пункта —
+      город вакансии;
+    - строка с id вакансии из выдачи, где названа должность, называет именно эту вакансию;
+    - «Компания: X», «в компании X», «ООО «X»» — один из работодателей выдачи (или профиля).
     Если инструменты вызывались, а выдача не сохранилась (пустая), проверять не по чему —
     тогда проверка пропускается: без инструментов ответ и так не засчитывается (no_tool).
     """
@@ -342,29 +485,46 @@ def check_vacancies(question, answer, facts, profile_facts=""):
     recs = vacancy_records(facts)
     if not recs:
         return (not bad), bad
+    known = _norm_name(src)
     lines = a.splitlines()
-    for m in _ITEM_RE.finditer(a):
-        title = m.group("title").strip()
-        rest = m.group("rest")
-        if title.endswith(":") or _ID_RE.fullmatch(title) or not re.search(r"[^\W\d_]", title):
+    checked = set()
+    for title, rest, ln, plain in _answer_items(a):
+        title = re.sub(r"\(?\bid\s*\d{7,}\)?", "", title).strip()
+        if title.endswith(":") or re.match(r"\d", title) or not re.search(r"[^\W\d_]", title):
             continue  # подзаголовок «**Высокий приоритет:**» или id вместо названия
-        ln = a.count("\n", 0, m.start())
         # id из ссылки на этой строке или на следующей, если она — продолжение пункта,
         # а не следующий пункт списка (иначе пункт сверялся бы с чужой вакансией)
         nxt = lines[ln + 1] if ln + 1 < len(lines) else ""
-        near = lines[ln] + ("" if re.match(r"\s*(?:\d+[.)]|[-*•])\s", nxt) else " " + nxt)
+        cont = not _LIST_START_RE.match(nxt) and not nxt.strip().startswith("|")
+        near = lines[ln] + (" " + nxt if cont else "")
         near_ids = [i for i in _ID_RE.findall(near) if not _is_date(i)]
         rec_ids = [i for i in near_ids if i in recs]
         if near_ids and not rec_ids:
             continue  # ссылка на отклик/вакансию из профиля, не из поиска (id проверен выше)
         company = re.split(r",|\(|\s[—–-]\s", rest)[0].strip().strip("*").strip()
-        if cities_in(company) or re.match(r"(?i)(статус|id|опыт|от|до|\d)", company):
+        if cities_in(company) or _NOT_COMPANY_RE.match(company) or not company[:1].strip():
             company = ""  # «— Москва, ...» / «— статус ...»: компании в пункте нет
+        elif company[:1].islower() and not re.match(r"[a-z]", company):
+            company = ""  # «— самая востребованная роль»: пояснение, а не компания
         # «**Компания, Город** — Должность»: модель пишет и в обратном порядке
         head = re.split(r",|\(", title)[0].strip()
         said_city = cities_in(title + " " + rest)
-        if not rec_ids and not said_city:
+        # без жирного шрифта пунктом-вакансией считается только пункт с должностью в названии
+        # («4+ года опыта — Отличное знание JS» — требование, а не вакансия)
+        job_title = bool(_JOB_RE.search(title)) and bool(re.match(r"[^\W\d_]", title))
+        if plain and not rec_ids and not job_title:
+            continue
+        company_is_title = bool(company) and bool(_JOB_RE.search(company))
+        job_with_company = bool(company) and not company_is_title and bool(_JOB_RE.search(title))
+        if not rec_ids and not said_city and not job_with_company:
             continue  # не карточка вакансии (статусы откликов, советы и т.п.)
+        if not rec_ids and profile_facts and not recs_match_any(recs, title, company, head):
+            pf = _norm_name(profile_facts)
+            if _norm_name(title) in pf or (company and _norm_name(company) in pf):
+                continue  # пункт про отклик/место работы из профиля, а не про этот поиск
+        checked.add(ln)
+        if cont:
+            checked.add(ln + 1)
 
         def same(r):
             name, emp = r.get("name", ""), r.get("employer", "")
@@ -382,16 +542,50 @@ def check_vacancies(question, answer, facts, profile_facts=""):
         if not hit:
             bad.append("вакансии «%s — %s» нет в выдаче" % (title[:60], company[:40]))
             continue
-        rec_cities = {c for r in hit for c in cities_in(r.get("city", ""))}
+        # город записи; «(г. Железногорск)» в названии — тоже город вакансии
+        rec_cities = {c for r in hit for c in cities_in(r.get("city", "") + " " + r.get("name", ""))}
         if said_city and rec_cities and not (said_city & rec_cities):
             bad.append("«%s»: город %s, а у вакансии %s" % (title[:60], "/".join(sorted(said_city)),
                                                            "/".join(sorted(rec_cities))))
+    # id вакансии из выдачи вне пунктов списка: если рядом названа должность — та же вакансия
+    for ln, line in enumerate(lines):
+        if ln in checked:
+            continue
+        ids = [i for i in _ID_RE.findall(line) if i in recs]
+        if not ids:
+            continue
+        prev = lines[ln - 1] if ln and lines[ln - 1].strip() and (ln - 1) not in checked else ""
+        block = re.sub(r"https?://\S+", " ", prev + " " + line)
+        if not _JOB_RE.search(block):
+            continue  # «откликнулся на 139481477» — должности рядом нет, сверять нечего
+        if not any(_mentions(block, recs[i]) for i in ids):
+            bad.append("рядом с id %s названа другая вакансия" % ids[0])
     employers = [r.get("employer", "") for r in recs.values() if r.get("employer")]
     for m in _COMPANY_FIELD_RE.finditer(a):
         comp = m.group(1).strip()
         if comp and employers and not any(_similar(comp, e) for e in employers):
             bad.append("компании «%s» нет в выдаче" % comp[:40])
+    for rx in _PROSE_COMPANY_RES:
+        for m in rx.finditer(_strip_md(a)):
+            comp = m.group(1).strip()
+            if not re.match(r"[A-ZА-ЯЁ0-9«\"]", comp):
+                continue  # «в крупной компании» — не название
+            nc = _norm_name(comp)
+            if not nc or any(_norm_name(e) and (_norm_name(e) in nc or _similar(comp, e)) for e in employers):
+                continue
+            if nc in known or any(w in known for w in nc.split()[:1] if len(w) > 3):
+                continue  # компания из профиля (прошлое место работы) или из вопроса
+            bad.append("компании «%s» нет в выдаче" % comp[:40])
     return (not bad), bad
+
+
+def recs_match_any(recs, title, company, head):
+    """Пункт совпадает хоть с одной записью выдачи (по названию или компании)."""
+    for r in recs.values():
+        if _similar(title, r.get("name", "")) or (company and _similar(company, r.get("employer", ""))) \
+                or _similar(head, r.get("employer", "")):
+            return True
+    return False
 
 
 def transfer_target(calls):

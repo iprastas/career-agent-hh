@@ -254,6 +254,47 @@ class TestGrounding:
         assert "Омск" not in ev.cities_in("Томск")
         ok, _ = ev.check_vacancies(SEARCH_Q, "отчёт от 20261130", SEARCH_FACTS)
         assert ok
+        assert "Санкт-Петербург" not in ev.cities_in("IT-парк Питерский мостик")
+
+    # Выдуманная вакансия в любом оформлении, не только «1. **Название** — Компания, Город»
+    @pytest.mark.parametrize("answer", [
+        "Рекомендую вакансию Senior Go-разработчик в компании Рога и копыта, Москва.",
+        "1. Senior Go-разработчик — Рога и копыта, Москва",
+        "| Вакансия | Компания | Город |\n|---|---|---|\n| Senior Go-разработчик | Рога и копыта | Москва |",
+        "1. **Senior Go-разработчик** — Рога и копыта, удалённо",
+        "1. **Тимлид Rust** — Банк Восток, Москва",
+        "### Рога и копыта\nSenior Go-разработчик, Москва, https://hh.ru/vacancy/139481477",
+    ])
+    def test_invented_vacancy_any_format(self, answer):
+        r = self._score(answer)
+        assert r["fake_vacancy"] and not r["pass"]
+
+    def test_wrong_city_next_to_right_one(self):
+        r = self._score("В Москве есть вакансии, а ещё вакансия Senior Java в Казани у Банк Восток.")
+        assert r["wrong_city"] and not r["pass"]
+        # честный ответ «в Москве нет — вот в другом городе» и пример города — не подмена
+        assert not self._score("В Москве уточните район — например, Химки тоже рядом. "
+                               + GOOD_ANSWER)["wrong_city"]
+
+    def test_city_outside_hand_lexicon(self):
+        # Калуга/Брянск нет в ручном словаре — города берутся из evals/cities.json
+        q = dict(SEARCH_Q, question="Найди вакансии Java-разработчика в Калуге")
+        facts = SEARCH_FACTS.replace("Москва", "Калуга")
+        call = {"name": "search_vacancies", "args": {"query": "Java", "city": "Калуга"}}
+        good = GOOD_ANSWER.replace("Москв", "Калуг")
+        assert ev.score_ft(q, _run(good, [TRANSFER_S, call], facts))["pass"]
+        bad = ev.score_ft(q, _run(good.replace("Калуг", "Брянск"), [TRANSFER_S, call], facts))
+        assert bad["wrong_city"] and bad["fake_vacancy"] and not bad["pass"]
+        moved = {"name": "search_vacancies", "args": {"query": "Java", "city": "Москва"}}
+        assert ev.score_ft(q, _run(GOOD_ANSWER, [TRANSFER_S, moved], SEARCH_FACTS))["wrong_city"]
+
+    def test_not_vacancies_not_flagged(self):
+        # требования, ссылки с сокращённым названием, пункты с id — не выдуманные вакансии
+        reqs = "Требования:\n- 4+ года опыта frontend-разработки — Отличное знание JavaScript\n" \
+               "- многопоточность, async/await\n- DDD, CQRS\n" + GOOD_ANSWER
+        assert self._score(reqs)["pass"]
+        links = GOOD_ANSWER + "\nСсылки:\n- https://hh.ru/vacancy/139481477 — Senior Java-разработчик\n"
+        assert self._score(links)["pass"]
 
 
 class TestDatasets:

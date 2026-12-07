@@ -91,14 +91,35 @@ def _esc(s):
     return json.dumps(s)[1:-1]
 
 
+def _path_forms():
+    """Абсолютный путь проекта во всех встречающихся в отчётах видах: обычный,
+    экранированный JSON (\\\\), дважды экранированный (repr внутри JSON) и с «/».
+    Заменяется на имя корня архива — локальные пути машины в архив не попадают."""
+    parts = [p for p in PROJECT.replace("/", "\\").split("\\") if p]
+    forms = []
+    for n in (8, 4, 2, 1):           # сначала длинные экранирования
+        forms.append(("\\" * n).join(parts))
+    forms.append("/".join(parts))
+    return forms
+
+
+PATH_FORMS = _path_forms()
+
+
 def anonymize(text):
     for old, new in REPLACE:
         text = text.replace(old, new).replace(_esc(old), _esc(new))
+    for form in PATH_FORMS:
+        text = text.replace(form, ROOT)
     return text
 
 
 def pii_left(text):
-    return [t for t in PII_CHECK if t in text or _esc(t) in text]
+    left = [t for t in PII_CHECK if t in text or _esc(t) in text]
+    parent = os.path.basename(os.path.dirname(PROJECT))   # папка, где лежит проект
+    if parent and parent in text:
+        left.append("локальный путь")
+    return left
 
 
 def _rel(path):
